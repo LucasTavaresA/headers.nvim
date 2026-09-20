@@ -48,7 +48,7 @@ Those are all the available functions:
 ```lua
 -- Prepends/Appends the hovered header/footer
 vim.keymap.set("n", "<space>H", require("headers").fix_hovered)
--- Ignore warnings for the current buffer root
+-- Asks how much to ignore, then ignores warnings for the current buffer file, folder or root
 vim.keymap.set("n", "<space>I", require("headers").ignore)
 ```
 

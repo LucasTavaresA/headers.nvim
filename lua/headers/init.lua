@@ -453,16 +453,61 @@ function M.fix_hovered()
 	end
 end
 
---- Set the current buffer root to ignore warnings
+--- Asks how much to ignore, then sets the current buffer file, folder or root to ignore warnings
 function M.ignore()
+	local buf = vim.api.nvim_get_current_buf()
+	local file = vim.api.nvim_buf_get_name(buf)
 	local root = get_root()
 
-	if root == nil then
+	if file == "" or root == nil then
 		return
 	end
 
-	M.roots[root] = {}
-	save()
+	local filetype = vim.api.nvim_get_option_value("filetype", { buf = buf })
+	local folder = vim.fs.dirname(file):gsub("/+$", "") .. "/"
+
+	vim.ui.select({ "file", "folder", "root" }, { prompt = "How much do you want to ignore?" }, function(depth)
+		if depth == nil then
+			return
+		end
+
+		local paths, path = M.roots, root
+
+		if depth == "file" then
+			paths, path = M.files, file
+		elseif depth == "folder" then
+			paths, path = M.folders, folder
+		end
+
+		local function add(entry)
+			local rule = paths[path]
+
+			if rule ~= nil and next(rule) == nil then
+				return
+			end
+
+			if rule == nil then
+				rule = {}
+				paths[path] = rule
+			end
+
+			table.insert(rule, 1, entry)
+			save()
+		end
+
+		if depth == "file" or filetype == "" then
+			add({})
+			return
+		end
+
+		vim.ui.select({ "yes", "no" }, { prompt = "Want to ignore only " .. filetype .. " files?" }, function(only)
+			if only == "yes" then
+				add({ filetype = filetype })
+			elseif only == "no" then
+				add({})
+			end
+		end)
+	end)
 end
 
 ---@class HeadersConfig?
