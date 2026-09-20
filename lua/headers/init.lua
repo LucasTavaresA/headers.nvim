@@ -36,9 +36,9 @@ local config_file_footer = [[
 -- This footer gets readded when headers.nvim saves this file!
 -- There is no need to reopen neovim after saving this file!
 --
--- Only one will be shown, the priority is: 1.file 2.folder 3.root
+-- Only one list is used, the priority is: 1.file 2.folder 3.root
 --
--- to ignore warning set to {} like this:
+-- to ignore warnings set to {} like this:
 -- require("headers").example = {
 --   ["/example/project/"] = {}
 -- }
@@ -46,8 +46,31 @@ local config_file_footer = [[
 -- usage example:
 -- require("headers").example = {
 --   ["/example/project/"] = {
---     header = "",
---     footer = "// Licensed under the GPL3 or later versions of the GPL license.\n// See the LICENSE file in the project root for more information.",
+--     {
+--       header = "",
+--       footer = "// Licensed under the GPL3 or later versions of the GPL license.\n// See the LICENSE file in the project root for more information.",
+--     },
+--   }
+-- }
+--
+-- Filetype specific warnings:
+--
+-- Entries with a filetype have priority,
+-- an entry with no filetype matches everything else:
+-- require("headers").example = {
+--   ["/example/project/"] = {
+--     { header = "// c and cpp", filetype = { "c", "cpp" } },
+--     { header = "-- lua", filetype = "lua" },
+--     { header = "# everything else" },
+--   }
+-- }
+--
+-- Filetype specific ignores:
+-- require("headers").example = {
+--   ["/example/project/"] = {
+--     { header = "-- lua", filetype = "lua" }, -- warns on lua files
+--     { filetype = "c" },                      -- ignore c files
+--     {},                                      -- ignore everything not specified above
 --   }
 -- }
 ]]
@@ -171,6 +194,16 @@ local function try_get_lsp_root(buf, file)
 	return roots[1]
 end
 
+--- Wraps paths still holding a lone entry in a list, an empty path stays empty
+---@param paths table<string, table> normalized in place
+local function migrate_to_list(paths)
+	for path, value in pairs(paths) do
+		if type(value) == "table" and value[1] == nil and next(value) ~= nil then
+			paths[path] = { value }
+		end
+	end
+end
+
 --- Get the root of the current buffer, nil if warnings are ignored
 ---@return string? root
 local function get_root()
@@ -179,6 +212,9 @@ local function get_root()
 	local folder = vim.fs.dirname(file)
 
 	pcall(dofile, M.config.paths_file)
+	migrate_to_list(M.files)
+	migrate_to_list(M.folders)
+	migrate_to_list(M.roots)
 
 	local root = try_get_lsp_root(buf, file)
 
@@ -199,6 +235,71 @@ local function get_root()
 	end
 
 	return root
+end
+
+--- Checks if a filetype field covers a filetype
+---@param field string|string[] never nil
+---@param filetype string
+---@return boolean
+local function has_filetype(field, filetype)
+	if type(field) == "string" then
+		return field == filetype
+	end
+
+	if type(field) ~= "table" then
+		return false
+	end
+
+	return vim.tbl_contains(field, filetype)
+end
+
+--- Checks if an entry opts out, an entry only saying which filetypes it covers sets nothing
+---@param entry table
+---@return boolean
+local function ignores(entry)
+	for key in pairs(entry) do
+		if key ~= "filetype" then
+			return false
+		end
+	end
+
+	return true
+end
+
+--- Returns the entries set for the buffer, the most specific path takes priority
+---@param file string
+---@param root string
+---@return table entries
+local function get_entries(file, root)
+	if M.files[file] ~= nil then
+		return M.files[file]
+	end
+
+	if M.folders[root] ~= nil then
+		return M.folders[root]
+	end
+
+	return M.roots[root]
+end
+
+--- Returns the entry applying to the filetype, a filetype scoped entry takes priority
+---@param entries table
+---@param filetype string
+---@return table? entry nil when no entry applies
+local function pick_entry(entries, filetype)
+	local catch_all
+
+	for _, entry in ipairs(entries) do
+		if entry.filetype == nil then
+			if catch_all == nil then
+				catch_all = entry
+			end
+		elseif has_filetype(entry.filetype, filetype) then
+			return entry
+		end
+	end
+
+	return catch_all
 end
 
 local function warn()
@@ -247,7 +348,7 @@ local function warn()
 	end
 
 	if M.roots[root] == nil then
-		M.roots[root] = { header = "", footer = "" }
+		M.roots[root] = { { header = "", footer = "" } }
 		save()
 		return
 	end
@@ -255,17 +356,16 @@ local function warn()
 	do
 		local namespace = vim.api.nvim_create_namespace("headers.nvim")
 
-		local entry
+		local entries = get_entries(file, root)
+		local entry = pick_entry(entries, filetype)
 
-		if M.files[file] ~= nil then
-			entry = M.files[file]
-		elseif M.folders[root] ~= nil then
-			entry = M.folders[root]
-		else
-			entry = M.roots[root]
+		if entry == nil and next(entries) ~= nil then
+			local entry_ft = filetype ~= "" and filetype or nil
+			table.insert(entries, { header = "", footer = "", filetype = entry_ft })
+			save()
 		end
 
-		if entry.header == nil and entry.footer == nil then
+		if entry == nil or ignores(entry) then
 			header = ""
 			footer = ""
 			vim.diagnostic.reset(namespace, buf)
