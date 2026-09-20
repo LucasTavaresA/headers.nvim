@@ -270,16 +270,74 @@ end
 ---@param file string
 ---@param root string
 ---@return table entries
+---@return string path the path the entries are set under
 local function get_entries(file, root)
 	if M.files[file] ~= nil then
-		return M.files[file]
+		return M.files[file], file
 	end
 
 	if M.folders[root] ~= nil then
-		return M.folders[root]
+		return M.folders[root], root
 	end
 
-	return M.roots[root]
+	return M.roots[root], root
+end
+
+local entry_fields = { header = "string", footer = "string", filetype = "string" }
+
+--- Checks entries against the format documented in the paths file
+---@param entries table
+---@return string? problem nil when the entries match it
+local function validate(entries)
+	if type(entries) ~= "table" then
+		return "expected a list of entries, got a " .. type(entries)
+	end
+
+	if not vim.islist(entries) then
+		return "expected a list of entries, got fields outside of a list"
+	end
+
+	for index, entry in ipairs(entries) do
+		if type(entry) ~= "table" then
+			return "entry " .. index .. " is a " .. type(entry) .. ", expected a table"
+		end
+
+		for key, value in pairs(entry) do
+			if entry_fields[key] == nil then
+				return "entry " .. index .. " has an unknown field '" .. tostring(key) .. "'"
+			end
+
+			if key == "filetype" and type(value) == "table" then
+				if next(value) == nil then
+					return "entry " .. index .. " has an empty filetype list, it would never match"
+				end
+
+				if not vim.islist(value) then
+					return "entry " .. index .. " has a filetype table that is not a list"
+				end
+
+				for _, filetype in ipairs(value) do
+					if type(filetype) ~= "string" then
+						return "entry " .. index .. " lists a " .. type(filetype) .. " filetype, expected a string"
+					end
+				end
+			elseif key == "filetype" and type(value) ~= "string" then
+				return "entry " .. index .. " has a " .. type(value) .. " filetype, expected a string or a list of strings"
+			elseif type(value) ~= entry_fields[key] then
+				return "entry " .. index .. " has a " .. type(value) .. " " .. key .. ", expected a " .. entry_fields[key]
+			end
+		end
+	end
+
+	return nil
+end
+
+--- Formats the message shown for an invalid rule
+---@param path string the path the rule is set under
+---@param problem string
+---@return string
+local function invalid_config(path, problem)
+	return "Invalid config for " .. path .. ": " .. problem .. ". Fix it with :HeadersConfig"
 end
 
 --- Returns the entry applying to the filetype, a filetype scoped entry takes priority
@@ -356,7 +414,26 @@ local function warn()
 	do
 		local namespace = vim.api.nvim_create_namespace("headers.nvim")
 
-		local entries = get_entries(file, root)
+		local entries, path = get_entries(file, root)
+		local problem = validate(entries)
+
+		if problem ~= nil then
+			header = ""
+			footer = ""
+			vim.diagnostic.set(namespace, buf, {
+				{
+					namespace = namespace,
+					bufnr = buf,
+					lnum = 0,
+					col = 0,
+					end_col = 999,
+					severity = vim.diagnostic.severity.WARN,
+					message = invalid_config(path, problem),
+				},
+			})
+			return
+		end
+
 		local entry = pick_entry(entries, filetype)
 
 		if entry == nil and next(entries) ~= nil then
@@ -481,6 +558,12 @@ function M.ignore()
 
 		local function add(entry)
 			local rule = paths[path]
+			local problem = rule ~= nil and validate(rule) or nil
+
+			if problem ~= nil then
+				vim.notify(invalid_config(path, problem), vim.log.levels.WARN)
+				return
+			end
 
 			if rule ~= nil and next(rule) == nil then
 				return
