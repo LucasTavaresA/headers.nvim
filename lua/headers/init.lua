@@ -36,7 +36,7 @@ local config_file_footer = [[
 -- This footer gets readded when headers.nvim saves this file!
 -- There is no need to reopen neovim after saving this file!
 --
--- Only one list is used, the priority is: 1.file 2.folder 3.root
+-- Only one list is used, the priority is: 1.file 2.deepest folder 3.root
 --
 -- to ignore warnings set to {} like this:
 -- require("headers").example = {
@@ -80,7 +80,7 @@ M.folders = {}
 local header = ""
 local footer = ""
 
---- Traverses folders from the shallowest to the deepest, executing the callback for each folder
+--- Traverses folders from the deepest to the shallowest, executing the callback for each folder
 ---@param folder string
 ---@param callback fun(folder: string)
 local function iterate_folders(folder, callback)
@@ -204,8 +204,8 @@ local function migrate_to_list(paths)
 	end
 end
 
---- Get the root of the current buffer, nil if warnings are ignored
----@return string? root
+--- Get the LSP or git root of the current buffer, loading the paths file
+---@return string? root nil when there's none
 local function get_root()
 	local buf = vim.api.nvim_get_current_buf()
 	local file = vim.api.nvim_buf_get_name(buf)
@@ -221,14 +221,6 @@ local function get_root()
 	if root == nil and folder ~= nil and folder ~= "" then
 		root = system_out({ "git", "rev-parse", "--show-toplevel" }, { cwd = folder })
 	end
-
-	iterate_folders(folder, function(p)
-		p = p:gsub("/+$", "") .. "/"
-
-		if M.folders[p] ~= nil then
-			root = p
-		end
-	end)
 
 	if root ~= nil then
 		root = vim.trim(root)
@@ -266,18 +258,41 @@ local function ignores(entry)
 	return true
 end
 
+--- Returns the deepest folder holding a path that has entries set
+---@param path string the path's own folder is included
+---@return string? folder ending in "/", nil when no folder has entries set
+local function get_folder(path)
+	local deepest
+
+	iterate_folders(path, function(p)
+		p = p:gsub("/+$", "") .. "/"
+
+		if deepest == nil and M.folders[p] ~= nil then
+			deepest = p
+		end
+	end)
+
+	return deepest
+end
+
 --- Returns the entries set for the buffer, the most specific path takes priority
 ---@param file string
----@param root string
----@return table entries
----@return string path the path the entries are set under
+---@param root string?
+---@return table? entries nil when nothing is set for the buffer
+---@return string? path the path the entries are set under
 local function get_entries(file, root)
 	if M.files[file] ~= nil then
 		return M.files[file], file
 	end
 
-	if M.folders[root] ~= nil then
-		return M.folders[root], root
+	local folder = get_folder(vim.fs.dirname(file))
+
+	if folder ~= nil then
+		return M.folders[folder], folder
+	end
+
+	if root == nil then
+		return nil, nil
 	end
 
 	return M.roots[root], root
@@ -401,11 +416,7 @@ local function warn()
 
 	local root = get_root()
 
-	if root == nil then
-		return
-	end
-
-	if M.roots[root] == nil then
+	if root ~= nil and M.roots[root] == nil then
 		M.roots[root] = { { header = "", footer = "" } }
 		save()
 		return
@@ -415,6 +426,11 @@ local function warn()
 		local namespace = vim.api.nvim_create_namespace("headers.nvim")
 
 		local entries, path = get_entries(file, root)
+
+		if entries == nil then
+			return
+		end
+
 		local problem = validate(entries)
 
 		if problem ~= nil then
@@ -461,7 +477,7 @@ local function warn()
 					col = 0,
 					end_col = 999,
 					severity = vim.diagnostic.severity.WARN,
-					message = "No header or footer set for this project at " .. root .. " Set it with :HeadersConfig",
+					message = "No header or footer set for this project at " .. path .. " Set it with :HeadersConfig",
 				},
 			})
 			return
@@ -536,14 +552,16 @@ function M.ignore()
 	local file = vim.api.nvim_buf_get_name(buf)
 	local root = get_root()
 
-	if file == "" or root == nil then
+	if file == "" then
 		return
 	end
 
 	local filetype = vim.api.nvim_get_option_value("filetype", { buf = buf })
 	local folder = vim.fs.dirname(file):gsub("/+$", "") .. "/"
 
-	vim.ui.select({ "file", "folder", "root" }, { prompt = "How much do you want to ignore?" }, function(depth)
+	local depths = { "file", "folder", root ~= nil and "root" or nil }
+
+	vim.ui.select(depths, { prompt = "How much do you want to ignore?" }, function(depth)
 		if depth == nil then
 			return
 		end
