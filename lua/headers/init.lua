@@ -79,6 +79,8 @@ M.files = {}
 M.folders = {}
 local header = ""
 local footer = ""
+---@type string?
+local load_problem
 
 --- Traverses folders from the deepest to the shallowest, executing the callback for each folder
 ---@param folder string
@@ -95,6 +97,10 @@ local function iterate_folders(folder, callback)
 end
 
 local function save()
+	if load_problem ~= nil then
+		return
+	end
+
 	vim.fn.mkdir(vim.fs.dirname(M.config.paths_file), "p")
 	local file, err = io.open(M.config.paths_file, "w")
 	local headers = [[require("headers")]]
@@ -204,6 +210,36 @@ local function migrate_to_list(paths)
 	end
 end
 
+local function load_paths()
+	load_problem = nil
+	M.files, M.folders, M.roots = {}, {}, {}
+
+	if vim.uv.fs_stat(M.config.paths_file) == nil then
+		return
+	end
+
+	local chunk, err = loadfile(M.config.paths_file)
+	local ok = chunk ~= nil
+
+	if ok then
+		ok, err = pcall(chunk)
+	end
+
+	if not ok then
+		load_problem = (tostring(err):gsub("^.-:(%d+): ", "line %1: ", 1))
+		return
+	end
+
+	for _, kind in ipairs({ "files", "folders", "roots" }) do
+		if type(M[kind]) ~= "table" then
+			load_problem = 'require("headers").' .. kind .. " is a " .. type(M[kind]) .. ", expected a table"
+			return
+		end
+
+		migrate_to_list(M[kind])
+	end
+end
+
 --- Get the LSP or git root of the current buffer, loading the paths file
 ---@return string? root nil when there's none
 local function get_root()
@@ -211,10 +247,7 @@ local function get_root()
 	local file = vim.api.nvim_buf_get_name(buf)
 	local folder = vim.fs.dirname(file)
 
-	pcall(dofile, M.config.paths_file)
-	migrate_to_list(M.files)
-	migrate_to_list(M.folders)
-	migrate_to_list(M.roots)
+	load_paths()
 
 	local root = try_get_lsp_root(buf, file)
 
@@ -402,6 +435,24 @@ local function warn()
 
 	local root = get_root()
 
+	if load_problem ~= nil then
+		local namespace = vim.api.nvim_create_namespace("headers.nvim")
+		header = ""
+		footer = ""
+		vim.diagnostic.set(namespace, buf, {
+			{
+				namespace = namespace,
+				bufnr = buf,
+				lnum = 0,
+				col = 0,
+				end_col = 999,
+				severity = vim.diagnostic.severity.WARN,
+				message = invalid_config(M.config.paths_file, load_problem),
+			},
+		})
+		return
+	end
+
 	if root ~= nil and M.roots[root] == nil then
 		M.roots[root] = { { header = "", footer = "" } }
 		save()
@@ -557,6 +608,11 @@ function M.ignore()
 		return
 	end
 
+	if load_problem ~= nil then
+		vim.notify(invalid_config(M.config.paths_file, load_problem), vim.log.levels.WARN)
+		return
+	end
+
 	local filetype = vim.api.nvim_get_option_value("filetype", { buf = buf })
 	local folder = vim.fs.dirname(file):gsub("/+$", "") .. "/"
 
@@ -578,6 +634,12 @@ function M.ignore()
 		end
 
 		local function add(entry)
+			-- an async vim.ui.select can reload a broken paths file
+			if load_problem ~= nil then
+				vim.notify(invalid_config(M.config.paths_file, load_problem), vim.log.levels.WARN)
+				return
+			end
+
 			local rule = M[kind][path]
 			local problem = rule ~= nil and validate(rule) or nil
 
