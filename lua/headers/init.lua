@@ -505,8 +505,7 @@ local function warn()
 		end
 
 		if entry == nil then
-			local entry_ft = filetype ~= "" and filetype or nil
-			table.insert(rules[#rules].entries, { header = "", footer = "", filetype = entry_ft })
+			table.insert(rules[#rules].entries, { header = "", footer = "" })
 			save()
 		end
 
