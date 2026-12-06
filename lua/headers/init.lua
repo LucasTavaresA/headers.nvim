@@ -548,16 +548,18 @@ function M.ignore()
 			return
 		end
 
-		local paths, path = M.roots, root
+		-- when vim.ui.select is async, the paths file can reload M.files/M.folders/M.roots before the inner callback runs
+		-- don't use outside bindings to those inside the inner callback
+		local kind, path = "roots", root
 
 		if depth == "file" then
-			paths, path = M.files, file
+			kind, path = "files", file
 		elseif depth == "folder" then
-			paths, path = M.folders, folder
+			kind, path = "folders", folder
 		end
 
 		local function add(entry)
-			local rule = paths[path]
+			local rule = M[kind][path]
 			local problem = rule ~= nil and validate(rule) or nil
 
 			if problem ~= nil then
@@ -571,7 +573,7 @@ function M.ignore()
 
 			if rule == nil then
 				rule = {}
-				paths[path] = rule
+				M[kind][path] = rule
 			end
 
 			table.insert(rule, 1, entry)
