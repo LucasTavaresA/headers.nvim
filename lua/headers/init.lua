@@ -597,6 +597,24 @@ function M.ignore()
 
 			table.insert(rule, 1, entry)
 			save()
+
+			if entry.filetype ~= nil or filetype == "" then
+				return
+			end
+
+			-- a filetype entry has priority over the ignore, it was likely set on purpose so keep it
+			for _, existing in ipairs(rule) do
+				if existing.filetype ~= nil and has_filetype(existing.filetype, filetype) then
+					if not ignores(existing) then
+						vim.notify(
+							"There is an existing warning for " .. filetype .. " filetypes, headers.nvim will not overwrite it!",
+							vim.log.levels.WARN
+						)
+					end
+
+					return
+				end
+			end
 		end
 
 		if depth == "file" or filetype == "" then
