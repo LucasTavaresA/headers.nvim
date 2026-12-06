@@ -36,7 +36,7 @@ local config_file_footer = [[
 -- This footer gets readded when headers.nvim saves this file!
 -- There is no need to reopen neovim after saving this file!
 --
--- Only one list is used, the priority is: 1.file 2.deepest folder 3.root
+-- Lists are checked in this order: 1.file 2.folders, deepest first 3.root
 --
 -- to ignore warnings set to {} like this:
 -- require("headers").example = {
@@ -258,44 +258,30 @@ local function ignores(entry)
 	return true
 end
 
---- Returns the deepest folder holding a path that has entries set
----@param path string the path's own folder is included
----@return string? folder ending in "/", nil when no folder has entries set
-local function get_folder(path)
-	local deepest
+--- Returns the rules that apply for the buffer
+---@param file string
+---@param root string?
+---@return { entries: table, path: string }[] rules
+local function get_rules(file, root)
+	local rules = {}
 
-	iterate_folders(path, function(p)
+	if M.files[file] ~= nil then
+		table.insert(rules, { entries = M.files[file], path = file })
+	end
+
+	iterate_folders(vim.fs.dirname(file), function(p)
 		p = p:gsub("/+$", "") .. "/"
 
-		if deepest == nil and M.folders[p] ~= nil then
-			deepest = p
+		if M.folders[p] ~= nil then
+			table.insert(rules, { entries = M.folders[p], path = p })
 		end
 	end)
 
-	return deepest
-end
-
---- Returns the entries set for the buffer, the most specific path takes priority
----@param file string
----@param root string?
----@return table? entries nil when nothing is set for the buffer
----@return string? path the path the entries are set under
-local function get_entries(file, root)
-	if M.files[file] ~= nil then
-		return M.files[file], file
+	if root ~= nil and M.roots[root] ~= nil then
+		table.insert(rules, { entries = M.roots[root], path = root })
 	end
 
-	local folder = get_folder(vim.fs.dirname(file))
-
-	if folder ~= nil then
-		return M.folders[folder], folder
-	end
-
-	if root == nil then
-		return nil, nil
-	end
-
-	return M.roots[root], root
+	return rules
 end
 
 local entry_fields = { header = "string", footer = "string", filetype = "string" }
@@ -425,36 +411,51 @@ local function warn()
 	do
 		local namespace = vim.api.nvim_create_namespace("headers.nvim")
 
-		local entries, path = get_entries(file, root)
+		local rules = get_rules(file, root)
 
-		if entries == nil then
+		if #rules == 0 then
 			return
 		end
 
-		local problem = validate(entries)
+		local entry, path
 
-		if problem ~= nil then
-			header = ""
-			footer = ""
-			vim.diagnostic.set(namespace, buf, {
-				{
-					namespace = namespace,
-					bufnr = buf,
-					lnum = 0,
-					col = 0,
-					end_col = 999,
-					severity = vim.diagnostic.severity.WARN,
-					message = invalid_config(path, problem),
-				},
-			})
-			return
+		for _, rule in ipairs(rules) do
+			local problem = validate(rule.entries)
+
+			if problem ~= nil then
+				header = ""
+				footer = ""
+				vim.diagnostic.set(namespace, buf, {
+					{
+						namespace = namespace,
+						bufnr = buf,
+						lnum = 0,
+						col = 0,
+						end_col = 999,
+						severity = vim.diagnostic.severity.WARN,
+						message = invalid_config(rule.path, problem),
+					},
+				})
+				return
+			end
+
+			-- an empty rule ignores everything
+			if next(rule.entries) == nil then
+				entry, path = {}, rule.path
+				break
+			end
+
+			entry = pick_entry(rule.entries, filetype)
+
+			if entry ~= nil then
+				path = rule.path
+				break
+			end
 		end
 
-		local entry = pick_entry(entries, filetype)
-
-		if entry == nil and next(entries) ~= nil then
+		if entry == nil then
 			local entry_ft = filetype ~= "" and filetype or nil
-			table.insert(entries, { header = "", footer = "", filetype = entry_ft })
+			table.insert(rules[#rules].entries, { header = "", footer = "", filetype = entry_ft })
 			save()
 		end
 
