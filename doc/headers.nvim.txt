@@ -1,5 +1,5 @@
 *headers.nvim.txt*                         Zero-config header/footer warnings.
-                                For NVIM v0.8.0    Last change: 2026 August 23
+                              For NVIM v0.8.0    Last change: 2026 December 06
 
 ==============================================================================
 Table of Contents                             *headers.nvim-table-of-contents*
@@ -26,8 +26,8 @@ Example with warnings set:
 
 CONTENTS                                  *headers.nvim-headers.nvim-contents*
 
-- |headers.nvim-installation|
-- |headers.nvim-options|
+- |headers.nvim-headers.nvim-installation|
+- |headers.nvim-headers.nvim-options|
 
 
 INSTALLATION                          *headers.nvim-headers.nvim-installation*
@@ -64,7 +64,7 @@ Those are all the available functions:
 >lua
     -- Prepends/Appends the hovered header/footer
     vim.keymap.set("n", "<space>H", require("headers").fix_hovered)
-    -- Ignore warnings for the current buffer root
+    -- Asks how much to ignore, then ignores warnings for the current buffer file, folder or root
     vim.keymap.set("n", "<space>I", require("headers").ignore)
 <
 
